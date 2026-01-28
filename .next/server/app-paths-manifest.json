@@ -1,9 +1,0 @@
-{
-  "/personal/page": "app/personal/page.js",
-  "/farm/page": "app/farm/page.js",
-  "/reports/spend/page": "app/reports/spend/page.js",
-  "/reports/income/page": "app/reports/income/page.js",
-  "/reports/climate/page": "app/reports/climate/page.js",
-  "/reports/pesticide/page": "app/reports/pesticide/page.js",
-  "/reports/sales/page": "app/reports/sales/page.js"
-}
