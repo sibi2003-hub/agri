@@ -47,29 +47,37 @@ export default function SignupPage() {
       return
     }
 
-    // Check if user already exists
-    const existingUsers = JSON.parse(localStorage.getItem("users") || "[]")
-    if (existingUsers.find((user: any) => user.gmail === formData.gmail)) {
-      setError("User with this email already exists")
+    try {
+      // Call MongoDB signup API
+      const response = await fetch('/api/auth/signup', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: formData.name,
+          gmail: formData.gmail,
+          password: formData.password,
+        }),
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        setError(data.error || 'Signup failed')
+        setLoading(false)
+        return
+      }
+
+      // Signup successful - store user data
+      localStorage.setItem("agriAI_currentUser", JSON.stringify(data.user))
       setLoading(false)
-      return
+      router.push("/dashboard")
+    } catch (err) {
+      setError('Signup failed. Please try again.')
+      setLoading(false)
+      console.error('Signup error:', err)
     }
-
-    // Save user
-    const newUser = {
-      id: Date.now().toString(),
-      name: formData.name,
-      gmail: formData.gmail,
-      password: formData.password,
-      createdAt: new Date().toISOString(),
-    }
-
-    existingUsers.push(newUser)
-    localStorage.setItem("users", JSON.stringify(existingUsers))
-    localStorage.setItem("currentUser", JSON.stringify(newUser))
-
-    setLoading(false)
-    router.push("/dashboard")
   }
 
   return (

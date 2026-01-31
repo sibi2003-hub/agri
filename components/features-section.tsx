@@ -1,42 +1,44 @@
+"use client"
+
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Database, DollarSign, Brain, Smartphone } from "lucide-react"
-
-const features = [
-  {
-    icon: Database,
-    title: "Farm Data Management",
-    description:
-      "Store and organize personal and farm details with comprehensive tracking of soil, water, and crop information.",
-  },
-  {
-    icon: DollarSign,
-    title: "Spend & Income Reports",
-    description:
-      "Track your financials in dollars with detailed expense and income analysis to maximize profitability.",
-  },
-  {
-    icon: Brain,
-    title: "AI Recommendations",
-    description:
-      "Get intelligent insights for crop selection, pesticide recommendations, and yield analysis powered by AI.",
-  },
-  {
-    icon: Smartphone,
-    title: "Responsive Design",
-    description: "Access your dashboard seamlessly across all devices - mobile, tablet, and desktop with modern UI.",
-  },
-]
+import { useLanguage } from "@/contexts/language-context"
 
 export function FeaturesSection() {
+  const { t } = useLanguage()
+  
+  const features = [
+    {
+      icon: Database,
+      title: t('farmDataManagement'),
+      description: t('farmDataDescription'),
+    },
+    {
+      icon: DollarSign,
+      title: t('spendIncomeReports'),
+      description: t('spendIncomeDescription'),
+    },
+    {
+      icon: Brain,
+      title: t('aiDrivenInsights'),
+      description: t('aiInsightsDescription'),
+    },
+    {
+      icon: Smartphone,
+      title: t('responsiveDesign'),
+      description: t('responsiveDescription'),
+    },
+  ]
+
   return (
     <section className="py-20 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto">
         <div className="text-center mb-16">
           <h2 className="text-3xl md:text-4xl font-bold text-gray-900 dark:text-white mb-4">
-            Powerful Features for Modern Farming
+            {t('powerfulFeatures')}
           </h2>
           <p className="text-xl text-gray-600 dark:text-gray-300 max-w-2xl mx-auto">
-            Everything you need to manage your agricultural operations efficiently and make informed decisions.
+            {t('heroDescription')}
           </p>
         </div>
 

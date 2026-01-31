@@ -3,6 +3,7 @@
 import type React from "react"
 
 import { useEffect, useState } from "react"
+import { useLanguage } from "@/contexts/language-context"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -29,6 +30,7 @@ const MARKET_PRICE_INR: Record<string, number> = {
 }
 
 export default function IncomePage() {
+  const { t } = useLanguage()
   const router = useRouter()
   const [user, setUser] = useState<any>(null)
   const [incomeData, setIncomeData] = useState<any[]>([])
@@ -44,136 +46,108 @@ export default function IncomePage() {
   const [calcError, setCalcError] = useState("")
   const [totalSpend, setTotalSpend] = useState(0)
 
-  // Function to calculate total expenses from both spend data and plan report data
-  const calculateTotalExpenses = (userId: string) => {
-    try {
-      // Calculate total from spend data
-      const spendRaw = localStorage.getItem(`spend_${userId}`)
-      const spendData = spendRaw ? JSON.parse(spendRaw) : []
-      const spendTotal = spendData.reduce((sum: number, item: any) => sum + (item.amount || 0), 0)
-      
-      // Calculate total from plan data
-      const planRaw = localStorage.getItem(`plan_${userId}`)
-      const planData = planRaw ? JSON.parse(planRaw) : []
-      let planTotal = 0
-      
-      planData.forEach((crop: any) => {
-        // Sum seed costs
-        if (crop.seeds) {
-          crop.seeds.forEach((seed: any) => {
-            planTotal += seed.cost || 0
-          })
-        }
-        // Sum location costs
-        if (crop.locations) {
-          crop.locations.forEach((loc: any) => {
-            planTotal += loc.avgPrice || 0
-          })
-        }
-      })
-      
-      const totalExpenses = spendTotal + planTotal
-      
-      // Store the total in localStorage for other components to use
-      localStorage.setItem(`total_expenses_${userId}`, totalExpenses.toString())
-      
-      return totalExpenses
-    } catch (error) {
-      console.error('Error calculating total expenses:', error)
-      return 0
-    }
-  }
-
   useEffect(() => {
-    const currentUser = localStorage.getItem("currentUser")
+    const currentUser = localStorage.getItem("agriAI_currentUser")
     if (!currentUser) {
       router.push("/login")
       return
     }
 
     const userData = JSON.parse(currentUser)
-    setUser(userData)
+    const userId = userData._id || userData.id
+    setUser({ ...userData, id: userId })
 
-    // Load income data
-    const income = localStorage.getItem(`income_${userData.id}`)
-    if (income) {
-      setIncomeData(JSON.parse(income))
-    }
+    // Fetch income data from database
+    fetchIncomeData(userId)
     
     // Calculate and set total expenses
-    const calculatedTotalExpenses = calculateTotalExpenses(userData.id)
-    setTotalSpend(calculatedTotalExpenses)
+    fetchExpenses(userId)
     
-    // Set up event listeners for storage changes to update total spend when expenses or plan changes
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key?.startsWith(`spend_${userData.id}`) || 
-          e.key?.startsWith(`plan_${userData.id}`) || 
-          e.key?.startsWith(`income_${userData.id}`)) {
-        const updatedTotalExpenses = calculateTotalExpenses(userData.id)
-        setTotalSpend(updatedTotalExpenses)
-      }
-    }
-    
-    window.addEventListener('storage', handleStorageChange)
-    
-    // Create an interval to periodically check for changes in expenses or plan data
-    // This ensures the Total Spend is updated even if the storage event isn't triggered
-    // (e.g., when changes are made in the same window)
-    const intervalId = setInterval(() => {
-      const updatedTotalExpenses = calculateTotalExpenses(userData.id)
-      if (updatedTotalExpenses !== totalSpend) {
-        setTotalSpend(updatedTotalExpenses)
-      }
-    }, 1000) // Check every second for more responsive updates
-    
-    return () => {
-      window.removeEventListener('storage', handleStorageChange)
-      clearInterval(intervalId)
-    }
   }, [router])
 
-  const calculateEstimate = () => {
+  const fetchIncomeData = async (userId: string) => {
+    try {
+      const response = await fetch(`/api/income?userId=${userId}`)
+      const data = await response.json()
+
+      if (data.success && data.income) {
+        const mappedData = data.income.map((inc: any) => ({
+          id: inc._id,
+          crop: inc.source,
+          amount: inc.amount,
+          date: inc.date.split('T')[0],
+          createdAt: inc.createdAt
+        }))
+        setIncomeData(mappedData)
+      }
+    } catch (error) {
+      console.error('Failed to fetch income data:', error)
+    }
+  }
+
+  const fetchExpenses = async (userId: string) => {
+    try {
+      const response = await fetch(`/api/expenditures?userId=${userId}`)
+      const data = await response.json()
+
+      if (data.success) {
+        setTotalSpend(data.total || 0)
+      }
+    } catch (error) {
+      console.error('Failed to fetch expenses:', error)
+    }
+  }
+
+  const calculateEstimate = async () => {
     if (!user) return
     setCalcError("")
 
-    // Acres from farm details
-    const farmRaw = localStorage.getItem(`farm_${user.id}`)
-    const farm = farmRaw ? JSON.parse(farmRaw) : null
-    const acres = Number(farm?.acres || 0)
-    if (!acres || Number.isNaN(acres)) {
-      setCalcError("Please fill Farm Details with valid acres before calculating.")
-      setCalcReport(null)
-      return
+    try {
+      // Fetch farm data
+      const farmResponse = await fetch(`/api/farms?userId=${user.id}`)
+      const farmData = await farmResponse.json()
+      
+      const acres = farmData.success && farmData.farm ? Number(farmData.farm.acres || 0) : 0
+      if (!acres || Number.isNaN(acres)) {
+        setCalcError(t('fillFarmDetailsError'))
+        setCalcReport(null)
+        return
+      }
+
+      // Use the calculated totalSpend value from API
+      const totalSpending = totalSpend
+
+      // Fetch crop plan
+      const planResponse = await fetch(`/api/history?userId=${user.id}`)
+      const planData = await planResponse.json()
+      
+      const plan = planData.success ? planData.history : []
+      const selectedCropKey: string = plan?.[0]?.key || "wheat"
+      const seedsCount: number = plan?.[0]?.seeds?.length ? Number(plan[0].seeds.length) : 1
+
+      // Market price (₹/kg)
+      const marketPrice = MARKET_PRICE_INR[selectedCropKey] || 150
+
+      // Estimated revenue = market price × acres × seeds purchased (approximation)
+      const estimatedRevenue = marketPrice * acres * seedsCount
+
+      const profit = estimatedRevenue - totalSpending
+
+      const report = {
+        crop: selectedCropKey,
+        acres,
+        seedsCount,
+        totalSpending,
+        marketPrice,
+        estimatedRevenue,
+        profit,
+        createdAt: new Date().toISOString(),
+      }
+      setCalcReport(report)
+    } catch (error) {
+      console.error('Failed to calculate estimate:', error)
+      setCalcError('Failed to calculate estimate')
     }
-
-    // Use the calculated totalSpend value that combines both expense tracking and plan report costs
-    const totalSpending = totalSpend
-
-    // Selected crop and seeds count
-    const planRaw = localStorage.getItem(`plan_${user.id}`)
-    const plan = planRaw ? JSON.parse(planRaw) : []
-    const selectedCropKey: string = plan?.[0]?.key || "wheat"
-    const seedsCount: number = plan?.[0]?.seeds?.length ? Number(plan[0].seeds.length) : 1
-
-    // Market price (₹/kg)
-    const marketPrice = MARKET_PRICE_INR[selectedCropKey] || 150
-
-    // Estimated revenue = market price × acres × seeds purchased (approximation)
-    const estimatedRevenue = marketPrice * acres * seedsCount
-
-    const profit = estimatedRevenue - totalSpending
-
-    const report = {
-      crop: selectedCropKey,
-      acres,
-      seedsCount,
-      totalSpending,
-      marketPrice,
-      estimatedRevenue,
-      profit,
-      createdAt: new Date().toISOString(),
-    }
-    setCalcReport(report)
   }
 
   const exportReport = () => {
@@ -197,11 +171,11 @@ export default function IncomePage() {
         })
       } else {
         await navigator.clipboard.writeText(JSON.stringify(calcReport, null, 2))
-        setSuccess("Report copied to clipboard!")
+        setSuccess(t('reportCopied'))
         setTimeout(() => setSuccess(""), 2000)
       }
     } catch (e) {
-      setError("Sharing failed")
+      setError(t('failedToShare'))
       setTimeout(() => setError(""), 2000)
     }
   }
@@ -213,49 +187,78 @@ export default function IncomePage() {
     setLoading(true)
 
     if (!formData.crop || !formData.amount || !formData.date) {
-      setError("Please fill in all fields")
+      setError(t('fillAllFieldsError'))
       setLoading(false)
       return
     }
 
     try {
-      const newIncome = {
-        id: Date.now().toString(),
-        crop: formData.crop,
-        amount: Number.parseFloat(formData.amount),
-        date: formData.date,
-        createdAt: new Date().toISOString(),
+      // Create income record via API
+      const response = await fetch('/api/income', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          userId: user.id,
+          source: formData.crop,
+          amount: parseFloat(formData.amount),
+          date: new Date(formData.date).toISOString(),
+        }),
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to add income')
       }
 
-      const updatedIncomeData = [...incomeData, newIncome]
-      setIncomeData(updatedIncomeData)
-      localStorage.setItem(`income_${user.id}`, JSON.stringify(updatedIncomeData))
-      
-      // Recalculate total expenses after adding a new income entry
-      const updatedTotalExpenses = calculateTotalExpenses(user.id)
-      setTotalSpend(updatedTotalExpenses)
+      // Add to local state
+      const newIncome = {
+        id: data.income._id,
+        crop: data.income.source,
+        amount: data.income.amount,
+        date: data.income.date.split('T')[0],
+        createdAt: data.income.createdAt
+      }
 
-      setSuccess("Income added successfully!")
+      setIncomeData([...incomeData, newIncome])
+      setSuccess(t('expenseAdded'))
       setFormData({
         crop: "",
         amount: "",
         date: new Date().toISOString().split("T")[0],
       })
-    } catch (err) {
-      setError("Failed to add income")
+      
+      // Refresh expenses
+      fetchExpenses(user.id)
+    } catch (err: any) {
+      setError(err.message || t('failedToAddExpense'))
     }
 
     setLoading(false)
   }
 
-  const handleDelete = (id: string) => {
-    const updatedIncomeData = incomeData.filter((item) => item.id !== id)
-    setIncomeData(updatedIncomeData)
-    localStorage.setItem(`income_${user.id}`, JSON.stringify(updatedIncomeData))
-    
-    // Recalculate total expenses after deleting an income entry
-    const updatedTotalExpenses = calculateTotalExpenses(user.id)
-    setTotalSpend(updatedTotalExpenses)
+  const handleDelete = async (id: string) => {
+    try {
+      const response = await fetch(`/api/income?incomeId=${id}`, {
+        method: 'DELETE',
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to delete income')
+      }
+
+      // Remove from local state
+      setIncomeData(incomeData.filter((item) => item.id !== id))
+      
+      // Refresh expenses
+      fetchExpenses(user.id)
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete income')
+    }
   }
 
   const totalIncome = incomeData.reduce((sum, item) => sum + item.amount, 0)
@@ -275,7 +278,7 @@ export default function IncomePage() {
     .sort((a: any, b: any) => new Date(a.month).getTime() - new Date(b.month).getTime())
 
   if (!user) {
-    return <div>Loading...</div>
+    return <div>{t('loading')}</div>
   }
 
   return (
@@ -284,19 +287,19 @@ export default function IncomePage() {
       <div className="flex-1 p-6 md:ml-64">
         <div className="max-w-4xl mx-auto">
           <div className="mb-8">
-            <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">Income Reports</h1>
-            <p className="text-gray-600 dark:text-gray-400">View and analyze your farm income reports</p>
+            <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">{t('incomeTitle')}</h1>
+            <p className="text-gray-600 dark:text-gray-400">{t('incomeDescription')}</p>
           </div>
 
           <Card className="mb-8">
             <CardHeader>
-              <CardTitle>Financial Summary</CardTitle>
-              <CardDescription>Calculate income, expenses, and profit based on your farm details</CardDescription>
+              <CardTitle>{t('incomeEstimate')}</CardTitle>
+              <CardDescription>{t('incomeDescription')}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 rounded-lg">
                 <div>
-                  <h3 className="font-medium">Total Spend</h3>
+                  <h3 className="font-medium">{t('totalSpendLabel')}</h3>
                   <p className="text-xs text-gray-500">Combined expenses from tracking and plan report</p>
                 </div>
                 <p className="font-bold text-red-600">₹{totalSpend.toFixed(2)}</p>
@@ -305,7 +308,7 @@ export default function IncomePage() {
                 onClick={calculateEstimate}
                 className="w-full bg-green-600 hover:bg-green-700"
               >
-                Calculate Financial Summary
+                {t('calculateEstimate')}
               </Button>
               
               {calcError && (
@@ -322,28 +325,28 @@ export default function IncomePage() {
                       className="flex-1"
                       onClick={shareReport}
                     >
-                      <Share2 className="w-4 h-4 mr-2" /> Share
+                      <Share2 className="w-4 h-4 mr-2" /> {t('shareReport')}
                     </Button>
                     <Button 
                       variant="outline" 
                       className="flex-1"
                       onClick={exportReport}
                     >
-                      <Download className="w-4 h-4 mr-2" /> Export
+                      <Download className="w-4 h-4 mr-2" /> {t('exportReport')}
                     </Button>
                   </div>
                   
                   <div className="space-y-2 p-4 bg-green-50 dark:bg-green-900/20 rounded-lg">
                     <div className="flex items-center justify-between">
                       <div>
-                        <h3 className="font-medium">Total Income</h3>
-                        <p className="text-xs text-gray-500">Based on market price (₹{calcReport.marketPrice}/kg) × acres ({calcReport.acres}) × seeds ({calcReport.seedsCount})</p>
+                        <h3 className="font-medium">{t('totalIncomeLabel')}</h3>
+                        <p className="text-xs text-gray-500">{t('marketPricePerKg')} (₹{calcReport.marketPrice}/kg) × {t('acres')} ({calcReport.acres}) × {t('seedsPurchased')} ({calcReport.seedsCount})</p>
                       </div>
                       <p className="font-bold">₹{calcReport.estimatedRevenue.toFixed(2)}</p>
                     </div>
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="text-sm">Total Expenses</p>
+                        <p className="text-sm">{t('totalExpensesLabel')}</p>
                         <p className="text-xs text-gray-500">Combined expenses from tracking and plan report</p>
                       </div>
                       <p className="text-sm">₹{calcReport.totalSpending.toFixed(2)}</p>
@@ -351,8 +354,8 @@ export default function IncomePage() {
                     <div className="border-t border-gray-200 dark:border-gray-700 my-2"></div>
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="font-medium">Net Profit</p>
-                        <p className="text-xs text-gray-500">Total Income minus Total Expenses</p>
+                        <p className="font-medium">{t('netProfitLabel')}</p>
+                        <p className="text-xs text-gray-500">{t('totalIncomeLabel')} minus {t('totalExpensesLabel')}</p>
                       </div>
                       <p className={`font-bold ${calcReport.profit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
                         {calcReport.profit >= 0 ? '+' : ''}₹{calcReport.profit.toFixed(2)}

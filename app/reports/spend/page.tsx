@@ -11,22 +11,23 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Sidebar } from "@/components/sidebar"
-import { IndianRupee, Plus, Trash2 } from "lucide-react"
+import { IndianRupee, Plus, Trash2, X } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts"
+import { useLanguage } from "@/contexts/language-context"
 
-const EXPENSE_CATEGORIES = [
-  "Seeds",
-  "Fertilizer",
-  "Pesticides",
-  "Equipment",
-  "Labor",
-  "Fuel",
-  "Irrigation",
-  "Transportation",
-  "Storage",
-  "Other",
-]
+const EXPENSE_CATEGORY_KEYS = [
+  "categorySeeds",
+  "categoryFertilizer",
+  "categoryPesticides",
+  "categoryEquipment",
+  "categoryLabor",
+  "categoryFuel",
+  "categoryIrrigation",
+  "categoryTransportation",
+  "categoryStorage",
+  "categoryOther",
+] as const
 
 const COLORS = [
   "#16a34a",
@@ -43,6 +44,7 @@ const COLORS = [
 
 export default function SpendPage() {
   const router = useRouter()
+  const { t } = useLanguage()
   const [user, setUser] = useState<any>(null)
   const [spendData, setSpendData] = useState<any[]>([])
   const [formData, setFormData] = useState({
@@ -55,21 +57,41 @@ export default function SpendPage() {
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
-    const currentUser = localStorage.getItem("currentUser")
+    const currentUser = localStorage.getItem("agriAI_currentUser")
     if (!currentUser) {
       router.push("/login")
       return
     }
 
     const userData = JSON.parse(currentUser)
-    setUser(userData)
+    const userId = userData._id || userData.id
+    setUser({ ...userData, id: userId })
 
-    // Load spend data
-    const spend = localStorage.getItem(`spend_${userData.id}`)
-    if (spend) {
-      setSpendData(JSON.parse(spend))
-    }
+    // Fetch expenditures from database
+    fetchExpenditures(userId)
   }, [router])
+
+  const fetchExpenditures = async (userId: string) => {
+    try {
+      const response = await fetch(`/api/expenditures?userId=${userId}`)
+      const data = await response.json()
+
+      if (data.success && data.expenditures) {
+        // Map database fields to local state format
+        const mappedData = data.expenditures.map((exp: any) => ({
+          id: exp._id,
+          amount: exp.amount,
+          category: exp.category,
+          date: exp.date.split('T')[0],
+          description: exp.description,
+          createdAt: exp.createdAt
+        }))
+        setSpendData(mappedData)
+      }
+    } catch (error) {
+      console.error('Failed to fetch expenditures:', error)
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -78,41 +100,72 @@ export default function SpendPage() {
     setLoading(true)
 
     if (!formData.amount || !formData.category || !formData.date) {
-      setError("Please fill in all fields")
+      setError(t('fillAllFieldsError'))
       setLoading(false)
       return
     }
 
     try {
-      const newExpense = {
-        id: Date.now().toString(),
-        amount: Number.parseFloat(formData.amount),
-        category: formData.category,
-        date: formData.date,
-        createdAt: new Date().toISOString(),
+      // Create expenditure via API
+      const response = await fetch('/api/expenditures', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          userId: user.id,
+          amount: parseFloat(formData.amount),
+          category: formData.category,
+          date: new Date(formData.date).toISOString(),
+        }),
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to add expense')
       }
 
-      const updatedSpendData = [...spendData, newExpense]
-      setSpendData(updatedSpendData)
-      localStorage.setItem(`spend_${user.id}`, JSON.stringify(updatedSpendData))
+      // Add to local state
+      const newExpense = {
+        id: data.expenditure._id,
+        amount: data.expenditure.amount,
+        category: data.expenditure.category,
+        date: data.expenditure.date.split('T')[0],
+        createdAt: data.expenditure.createdAt
+      }
 
-      setSuccess("Expense added successfully!")
+      setSpendData([...spendData, newExpense])
+      setSuccess(t('expenseAdded'))
       setFormData({
         amount: "",
         category: "",
         date: new Date().toISOString().split("T")[0],
       })
-    } catch (err) {
-      setError("Failed to add expense")
+    } catch (err: any) {
+      setError(err.message || t('failedToAddExpense'))
     }
 
     setLoading(false)
   }
 
-  const handleDelete = (id: string) => {
-    const updatedSpendData = spendData.filter((item) => item.id !== id)
-    setSpendData(updatedSpendData)
-    localStorage.setItem(`spend_${user.id}`, JSON.stringify(updatedSpendData))
+  const handleDelete = async (id: string) => {
+    try {
+      const response = await fetch(`/api/expenditures?expenditureId=${id}`, {
+        method: 'DELETE',
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to delete expense')
+      }
+
+      // Remove from local state
+      setSpendData(spendData.filter((item) => item.id !== id))
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete expense')
+    }
   }
 
   const calculateAndStoreTotalExpenses = () => {
@@ -146,12 +199,12 @@ export default function SpendPage() {
       // Store the total in localStorage
       localStorage.setItem(`total_expenses_${user.id}`, totalExpenses.toString())
       
-      // Show success message
-      setSuccess(`Total expenses calculated: ₹${totalExpenses.toFixed(2)}`)
+      // Show success message (stays visible until manually cleared)
+      setSuccess(`${t('totalExpensesLabel')}: ₹${totalExpenses.toFixed(2)}`)
       
       return totalExpenses
     } catch (error) {
-      setError('Failed to calculate total expenses')
+      setError(t('failedToAddExpense'))
       console.error('Error calculating total expenses:', error)
       return 0
     }
@@ -190,18 +243,19 @@ export default function SpendPage() {
   // Calculate total spend
   const totalSpend = calculateTotalSpend();
 
-  const chartData = EXPENSE_CATEGORIES.map((category) => {
+  const chartData = EXPENSE_CATEGORY_KEYS.map((categoryKey) => {
+    const categoryName = t(categoryKey)
     const categoryTotal = spendData
-      .filter((item) => item.category === category)
+      .filter((item) => item.category === categoryName)
       .reduce((sum, item) => sum + item.amount, 0)
     return {
-      name: category,
+      name: categoryName,
       value: categoryTotal,
     }
   }).filter((item) => item.value > 0)
 
   if (!user) {
-    return <div>Loading...</div>
+    return <div>{t('loading')}</div>
   }
 
   return (
@@ -211,16 +265,16 @@ export default function SpendPage() {
         <div className="max-w-7xl mx-auto">
           <div className="mb-8">
             <div className="flex justify-between items-center">
-              <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">Expense Tracking</h1>
+              <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">{t('spendTitle')}</h1>
               <Button 
                 onClick={calculateAndStoreTotalExpenses}
                 variant="outline"
                 className="bg-green-100 hover:bg-green-200 dark:bg-green-900/30 dark:hover:bg-green-800/50 text-green-700 dark:text-green-300"
               >
-                Calculate Total Expenses
+                {t('totalExpensesLabel')}
               </Button>
             </div>
-            <p className="text-gray-600 dark:text-gray-400">Track your farm expenses and analyze spending patterns</p>
+            <p className="text-gray-600 dark:text-gray-400">{t('spendDescription')}</p>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
@@ -229,14 +283,14 @@ export default function SpendPage() {
               <CardHeader>
                 <CardTitle className="flex items-center">
                   <Plus className="mr-2 h-5 w-5 text-green-600" />
-                  Add Expense
+                  {t('addExpense')}
                 </CardTitle>
-                <CardDescription>Record a new farm expense</CardDescription>
+                <CardDescription>{t('spendDescription')}</CardDescription>
               </CardHeader>
               <CardContent>
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div className="space-y-2">
-                    <Label htmlFor="amount">Amount (₹)</Label>
+                    <Label htmlFor="amount">{t('amount')} (₹)</Label>
                     <Input
                       id="amount"
                       type="number"
@@ -250,18 +304,18 @@ export default function SpendPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="category">Category</Label>
+                    <Label htmlFor="category">{t('category')}</Label>
                     <Select
                       value={formData.category}
                       onValueChange={(value) => setFormData({ ...formData, category: value })}
                     >
                       <SelectTrigger className="backdrop-blur-sm bg-white/50 dark:bg-gray-800/50">
-                        <SelectValue placeholder="Select category" />
+                        <SelectValue placeholder={t('category')} />
                       </SelectTrigger>
                       <SelectContent>
-                        {EXPENSE_CATEGORIES.map((category) => (
-                          <SelectItem key={category} value={category}>
-                            {category}
+                        {EXPENSE_CATEGORY_KEYS.map((categoryKey) => (
+                          <SelectItem key={categoryKey} value={t(categoryKey)}>
+                            {t(categoryKey)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -269,7 +323,7 @@ export default function SpendPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="date">Date</Label>
+                    <Label htmlFor="date">{t('date')}</Label>
                     <Input
                       id="date"
                       type="date"
@@ -281,20 +335,26 @@ export default function SpendPage() {
                   </div>
 
                   {success && (
-                    <Alert className="border-green-200 bg-green-50 dark:bg-green-900/20">
+                    <Alert className="border-green-200 bg-green-50 dark:bg-green-900/20 flex items-center justify-between">
                       <AlertDescription className="text-green-700 dark:text-green-400">{success}</AlertDescription>
+                      <button onClick={() => setSuccess("")} className="text-green-700 dark:text-green-400 hover:text-green-800 dark:hover:text-green-300">
+                        <X className="h-4 w-4" />
+                      </button>
                     </Alert>
                   )}
 
                   {error && (
-                    <Alert className="border-red-200 bg-red-50 dark:bg-red-900/20">
+                    <Alert className="border-red-200 bg-red-50 dark:bg-red-900/20 flex items-center justify-between">
                       <AlertDescription className="text-red-700 dark:text-red-400">{error}</AlertDescription>
+                      <button onClick={() => setError("")} className="text-red-700 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300">
+                        <X className="h-4 w-4" />
+                      </button>
                     </Alert>
                   )}
 
                   <Button type="submit" className="w-full bg-green-600 hover:bg-green-700" disabled={loading}>
                     <IndianRupee className="mr-2 h-4 w-4" />
-                    {loading ? "Adding..." : "Add Expense"}
+                    {loading ? t('saving') : t('addExpense')}
                   </Button>
                 </form>
               </CardContent>
@@ -305,13 +365,13 @@ export default function SpendPage() {
               <CardHeader>
                 <CardTitle className="flex items-center">
                   <IndianRupee className="mr-2 h-5 w-5 text-red-600" />
-                  Total Expenses
+                  {t('totalExpensesLabel')}
                 </CardTitle>
-                <CardDescription>Your total farm spending</CardDescription>
+                <CardDescription>{t('totalSpending')}</CardDescription>
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold text-red-600 mb-2">₹{totalSpend.toFixed(2)}</div>
-                <p className="text-sm text-gray-600 dark:text-gray-400">From {spendData.length} transactions</p>
+                <p className="text-sm text-gray-600 dark:text-gray-400">{t('fromTransactions')} {spendData.length} {t('transactions')}</p>
               </CardContent>
             </Card>
 
@@ -319,8 +379,8 @@ export default function SpendPage() {
             {chartData.length > 0 && (
               <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20">
                 <CardHeader>
-                  <CardTitle>Spending by Category</CardTitle>
-                  <CardDescription>Expense breakdown</CardDescription>
+                  <CardTitle>{t('expensesByCategory')}</CardTitle>
+                  <CardDescription>{t('expenseBreakdown')}</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <ResponsiveContainer width="100%" height={200}>
@@ -338,7 +398,7 @@ export default function SpendPage() {
                           <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                         ))}
                       </Pie>
-                      <Tooltip formatter={(value) => [`₹${value}`, "Amount"]} />
+                      <Tooltip formatter={(value) => [`₹${value}`, t('amount')]} />
                     </PieChart>
                   </ResponsiveContainer>
                 </CardContent>
@@ -349,18 +409,18 @@ export default function SpendPage() {
           {/* Expenses Table */}
           <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20">
             <CardHeader>
-              <CardTitle>Expense History</CardTitle>
-              <CardDescription>All your recorded expenses</CardDescription>
+              <CardTitle>{t('recentExpenses')}</CardTitle>
+              <CardDescription>{t('spendDescription')}</CardDescription>
             </CardHeader>
             <CardContent>
               {spendData.length > 0 ? (
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Date</TableHead>
-                      <TableHead>Category</TableHead>
-                      <TableHead>Amount</TableHead>
-                      <TableHead>Actions</TableHead>
+                      <TableHead>{t('date')}</TableHead>
+                      <TableHead>{t('category')}</TableHead>
+                      <TableHead>{t('amount')}</TableHead>
+                      <TableHead>{t('delete')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -387,7 +447,7 @@ export default function SpendPage() {
                 </Table>
               ) : (
                 <p className="text-center text-gray-500 py-8">
-                  No expenses recorded yet. Add your first expense above.
+                  {t('noExpenses')}
                 </p>
               )}
             </CardContent>

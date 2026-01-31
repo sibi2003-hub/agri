@@ -3,6 +3,10 @@
 
 export interface WeatherData {
   locationLabel: string
+  coordinates?: {
+    lat: number
+    lon: number
+  }
   lastPeriod: {
     label: string
     temperature: number
@@ -68,6 +72,10 @@ export async function fetchFromOpenMeteo(location: string): Promise<WeatherData>
 
   return {
     locationLabel: `${name}${country_code ? ', ' + country_code : ''}`,
+    coordinates: {
+      lat: latitude,
+      lon: longitude,
+    },
     lastPeriod: {
       label: 'Last 30 days',
       temperature: Number(avg(pastTemps).toFixed(1)),
@@ -115,6 +123,10 @@ export async function fetchFromWeatherAPI(location: string): Promise<WeatherData
 
   return {
     locationLabel: `${current.location.name}, ${current.location.country}`,
+    coordinates: {
+      lat: current.location.lat,
+      lon: current.location.lon,
+    },
     lastPeriod: {
       label: 'Last 30 days',
       temperature: current.current.temp_c, // Note: WeatherAPI doesn't provide historical average
@@ -187,6 +199,10 @@ export async function fetchFromOpenWeatherMap(location: string): Promise<Weather
 
   return {
     locationLabel: `${name}, ${country}`,
+    coordinates: {
+      lat: lat,
+      lon: lon,
+    },
     lastPeriod: {
       label: 'Last 30 days',
       temperature: current.main.temp, // Note: OpenWeatherMap free tier doesn't provide historical data

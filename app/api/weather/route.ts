@@ -7,6 +7,20 @@ import { fetchWeatherWithFallback } from '@/lib/weather-providers'
 const memoryCache = new Map<string, { data: any; timestamp: number }>()
 const CACHE_DURATION = 3600000 // 1 hour in milliseconds
 
+async function geocodeLocation(location: string) {
+  const geoRes = await fetch(
+    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(location)}&count=1&language=en&format=json`
+  )
+
+  if (!geoRes.ok) return null
+
+  const geoData = await geoRes.json()
+  if (!geoData?.results?.length) return null
+
+  const { latitude, longitude } = geoData.results[0]
+  return { lat: latitude, lon: longitude }
+}
+
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams
   const location = searchParams.get('location')
@@ -36,8 +50,15 @@ export async function GET(request: NextRequest) {
 
     if (cached) {
       console.log(`✅ Cache hit for ${location}`)
+      let enriched = cached
+      if (!cached.coordinates && location) {
+        const coords = await geocodeLocation(location)
+        if (coords) {
+          enriched = { ...cached, coordinates: coords }
+        }
+      }
       return NextResponse.json({
-        ...cached,
+        ...enriched,
         cached: true
       })
     }
@@ -78,8 +99,15 @@ export async function GET(request: NextRequest) {
       
       if (dbData) {
         console.log('✅ Found data in MongoDB')
+        let enriched = dbData
+        if (!dbData.coordinates && location) {
+          const coords = await geocodeLocation(location)
+          if (coords) {
+            enriched = { ...dbData, coordinates: coords }
+          }
+        }
         return NextResponse.json({
-          ...dbData,
+          ...enriched,
           cached: true,
           stale: true,
           source: 'MongoDB (Historical)',

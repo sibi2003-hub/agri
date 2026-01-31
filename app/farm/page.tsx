@@ -13,9 +13,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Sidebar } from "@/components/sidebar"
 import { Tractor, Save } from "lucide-react"
 import { useRouter } from "next/navigation"
+import { useLanguage } from "@/contexts/language-context"
 
 export default function FarmPage() {
   const router = useRouter()
+  const { t } = useLanguage()
   const [user, setUser] = useState<any>(null)
   const [formData, setFormData] = useState({
     acres: "",
@@ -32,22 +34,41 @@ export default function FarmPage() {
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
-    const currentUser = localStorage.getItem("currentUser")
+    const currentUser = localStorage.getItem("agriAI_currentUser")
     if (!currentUser) {
       router.push("/login")
       return
     }
 
     const userData = JSON.parse(currentUser)
-    setUser(userData)
+    const userId = userData._id || userData.id
+    setUser({ ...userData, id: userId })
 
-    // Load existing farm data (latest record)
-    const farm = localStorage.getItem(`farm_${userData.id}`)
-    if (farm) {
-      const farmData = JSON.parse(farm)
-      setFormData(farmData)
-    }
+    // Fetch farm data from database
+    fetchFarmData(userId)
   }, [router])
+
+  const fetchFarmData = async (userId: string) => {
+    try {
+      const response = await fetch(`/api/farms?userId=${userId}`)
+      const data = await response.json()
+
+      if (data.success && data.farm) {
+        setFormData({
+          acres: data.farm.acres?.toString() || '',
+          soilType: data.farm.soilType || '',
+          landMoisture: data.farm.landMoisture || '',
+          cropsGrown: data.farm.cropsGrown || '',
+          fertilizer: data.farm.fertilizer || '',
+          notes: data.farm.notes || '',
+          waterAvailability: data.farm.waterAvailability || '',
+          season: data.farm.season || '',
+        })
+      }
+    } catch (error) {
+      console.error('Failed to fetch farm data:', error)
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -57,50 +78,40 @@ export default function FarmPage() {
 
     // Validation
     if (!formData.acres || !formData.soilType) {
-      setError("Please fill in all required fields")
+      setError(t('fillAllFields'))
       setLoading(false)
       return
     }
 
     try {
-      // Create farm record with timestamp
-      const farmRecord = {
-        ...formData,
-        acres: Number.parseFloat(formData.acres),
-        year: new Date().getFullYear(),
-        createdAt: new Date().toISOString(),
-        userId: user.id,
+      // Create farm record via API
+      const response = await fetch('/api/farms', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          userId: user.id,
+          ...formData,
+        }),
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to save farm data')
       }
 
-      // Save current farm data
-      localStorage.setItem(`farm_${user.id}`, JSON.stringify(farmRecord))
-
-      // Add to farm history
-      const farmHistory = JSON.parse(localStorage.getItem(`farm_history_${user.id}`) || "[]")
-
-      // Check if record for current year exists
-      const currentYearIndex = farmHistory.findIndex((record: any) => record.year === farmRecord.year)
-
-      if (currentYearIndex !== -1) {
-        // Update existing record for current year
-        farmHistory[currentYearIndex] = farmRecord
-      } else {
-        // Add new record
-        farmHistory.push(farmRecord)
-      }
-
-      localStorage.setItem(`farm_history_${user.id}`, JSON.stringify(farmHistory))
-
-      setSuccess("Farm information saved successfully!")
-    } catch (err) {
-      setError("Failed to save farm information")
+      setSuccess(t('farmInfoSaved'))
+    } catch (err: any) {
+      setError(err.message || t('failedToSaveFarm'))
     }
 
     setLoading(false)
   }
 
   if (!user) {
-    return <div>Loading...</div>
+    return <div>{t('loading')}</div>
   }
 
   return (
@@ -109,10 +120,9 @@ export default function FarmPage() {
       <div className="flex-1 p-6 md:ml-64">
         <div className="max-w-4xl mx-auto">
           <div className="mb-8">
-            <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">Farm Information</h1>
+            <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">{t('farmInfoTitle')}</h1>
             <p className="text-gray-600 dark:text-gray-400">
-              Record your farm details for {new Date().getFullYear()}. This information helps generate personalized
-              recommendations.
+              {t('farmInfoSubtitle')}
             </p>
           </div>
 
@@ -120,15 +130,15 @@ export default function FarmPage() {
             <CardHeader>
               <CardTitle className="flex items-center">
                 <Tractor className="mr-2 h-5 w-5 text-blue-600" />
-                Farm Details ({new Date().getFullYear()})
+                {t('currentSeasonInfo')}
               </CardTitle>
-              <CardDescription>Enter your current farm information and growing conditions</CardDescription>
+              <CardDescription>{t('enterFarmDetails')}</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSubmit} className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-2">
-                    <Label htmlFor="acres">Acres of Land *</Label>
+                    <Label htmlFor="acres">{t('acresOfLand')} *</Label>
                     <Input
                       id="acres"
                       type="number"
@@ -136,65 +146,65 @@ export default function FarmPage() {
                       value={formData.acres}
                       onChange={(e) => setFormData({ ...formData, acres: e.target.value })}
                       className="backdrop-blur-sm bg-white/50 dark:bg-gray-800/50"
-                      placeholder="e.g., 25.5"
+                      placeholder={t('acresPlaceholder')}
                       required
                     />
                   </div>
 
 
                   <div className="space-y-2">
-                    <Label htmlFor="soilType">Soil Type *</Label>
+                    <Label htmlFor="soilType">{t('soilTypeLabel')} *</Label>
                     <Select
                       value={formData.soilType}
                       onValueChange={(value) => setFormData({ ...formData, soilType: value })}
                     >
                       <SelectTrigger className="backdrop-blur-sm bg-white/50 dark:bg-gray-800/50">
-                        <SelectValue placeholder="Select soil type" />
+                        <SelectValue placeholder={t('selectSoilType')} />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="clay">Clay</SelectItem>
-                        <SelectItem value="sandy">Sandy</SelectItem>
-                        <SelectItem value="loamy">Loamy</SelectItem>
-                        <SelectItem value="silty">Silty</SelectItem>
-                        <SelectItem value="peaty">Peaty</SelectItem>
-                        <SelectItem value="chalky">Chalky</SelectItem>
+                        <SelectItem value="clay">{t('clay')}</SelectItem>
+                        <SelectItem value="sandy">{t('sandy')}</SelectItem>
+                        <SelectItem value="loamy">{t('loamy')}</SelectItem>
+                        <SelectItem value="silty">{t('silt')}</SelectItem>
+                        <SelectItem value="peaty">{t('peaty')}</SelectItem>
+                        <SelectItem value="chalky">{t('chalky')}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="landMoisture">Land Moisture</Label>
+                    <Label htmlFor="landMoisture">{t('landMoistureLabel')}</Label>
                     <Select
                       value={formData.landMoisture}
                       onValueChange={(value) => setFormData({ ...formData, landMoisture: value })}
                     >
                       <SelectTrigger className="backdrop-blur-sm bg-white/50 dark:bg-gray-800/50">
-                        <SelectValue placeholder="Select moisture level" />
+                        <SelectValue placeholder={t('selectMoisture')} />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="very-dry">Very Dry</SelectItem>
-                        <SelectItem value="dry">Dry</SelectItem>
-                        <SelectItem value="moderate">Moderate</SelectItem>
-                        <SelectItem value="moist">Moist</SelectItem>
-                        <SelectItem value="very-moist">Very Moist</SelectItem>
+                        <SelectItem value="very-dry">{t('dry')}</SelectItem>
+                        <SelectItem value="dry">{t('dry')}</SelectItem>
+                        <SelectItem value="moderate">{t('moderate')}</SelectItem>
+                        <SelectItem value="moist">{t('wet')}</SelectItem>
+                        <SelectItem value="very-moist">{t('wet')}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="fertilizer">Fertilizer Type</Label>
+                    <Label htmlFor="fertilizer">{t('fertilizerType')}</Label>
                     <Select
                       value={formData.fertilizer}
                       onValueChange={(value) => setFormData({ ...formData, fertilizer: value })}
                     >
                       <SelectTrigger className="backdrop-blur-sm bg-white/50 dark:bg-gray-800/50">
-                        <SelectValue placeholder="Select fertilizer type" />
+                        <SelectValue placeholder={t('selectFertilizer')} />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="organic">Organic</SelectItem>
-                        <SelectItem value="synthetic">Synthetic</SelectItem>
-                        <SelectItem value="mixed">Mixed</SelectItem>
-                        <SelectItem value="none">None</SelectItem>
+                        <SelectItem value="organic">{t('organic')}</SelectItem>
+                        <SelectItem value="synthetic">{t('chemical')}</SelectItem>
+                        <SelectItem value="mixed">{t('mixed')}</SelectItem>
+                        <SelectItem value="none">{t('none')}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>

@@ -3,17 +3,32 @@
 import { useEffect, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Sidebar } from "@/components/sidebar"
-import { Cloud, Thermometer, Droplets, Calendar, TrendingUp, TrendingDown, Activity, AlertTriangle, Sun, CloudRain, Wind } from "lucide-react"
+import { Cloud, Thermometer, Droplets, Calendar, TrendingUp, TrendingDown, Activity, AlertTriangle, Sun, CloudRain, Wind, MapPin, Navigation, Settings } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { Line, LineChart, Bar, BarChart, Area, AreaChart, XAxis, YAxis, CartesianGrid, Legend, ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar } from "recharts"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useLanguage } from "@/contexts/language-context"
+import { Button } from "@/components/ui/button"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import dynamic from 'next/dynamic'
+
+const WeatherLocationMap = dynamic(() => import('@/components/weather-location-map'), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-full flex items-center justify-center bg-gray-100 dark:bg-gray-800 rounded-lg">
+      <p className="text-sm text-gray-500">Loading map...</p>
+    </div>
+  ),
+})
 
 export default function ClimatePage() {
   const router = useRouter()
+  const { t } = useLanguage()
   const [user, setUser] = useState<any>(null)
   const [weatherData, setWeatherData] = useState({
     locationLabel: "",
+    coordinates: { lat: 0, lon: 0 },
     lastPeriod: {
       label: "Last 30 days",
       temperature: 0,
@@ -124,44 +139,134 @@ export default function ClimatePage() {
   }
 
   useEffect(() => {
-    const currentUser = localStorage.getItem("currentUser")
+    const currentUser = localStorage.getItem("agriAI_currentUser")
     if (!currentUser) {
       router.push("/login")
       return
     }
 
     const userData = JSON.parse(currentUser)
-    setUser(userData)
+    const userId = userData._id || userData.id
+    const userWithId = { ...userData, id: userId }
+    setUser(userWithId)
 
-    // Load personal location
-    const personal = localStorage.getItem(`personal_${userData.id}`)
-    const location = personal ? (JSON.parse(personal).location as string) : ""
-    if (location) {
-      fetchWeatherForLocation(location)
-    } else {
-      setError("Please set your location in Personal Information to see location-based climate data.")
-    }
+    // Use saved profile location instead of device GPS
+    fetchUserLocation(userId)
   }, [router])
 
-  const fetchWeatherForLocation = async (location: string) => {
+  const fetchCurrentLocationWeather = (userId: string) => {
+    if (!navigator?.geolocation) {
+      fetchUserLocation(userId)
+      return
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const { latitude, longitude } = position.coords
+
+        try {
+          const reverseRes = await fetch(
+            `/api/geocode/reverse?latitude=${latitude}&longitude=${longitude}`
+          )
+
+          let locationLabel = "Current Location"
+          if (reverseRes.ok) {
+            const geoData = await reverseRes.json()
+            const result = geoData?.results?.[0]
+            const name = result?.name
+            const admin1 = result?.admin1
+            const country = result?.country_code
+            locationLabel = [name, admin1, country].filter(Boolean).join(", ") || locationLabel
+          }
+
+          setWeatherData((prev) => ({
+            ...prev,
+            locationLabel,
+            coordinates: { lat: latitude, lon: longitude },
+          }))
+
+          await fetchWeatherForLocation(locationLabel, userId)
+        } catch (err) {
+          console.error('❌ Failed to fetch reverse geocode:', err)
+          fetchUserLocation(userId)
+        }
+      },
+      (err) => {
+        console.warn('⚠️ Geolocation denied/unavailable:', err)
+        setError("Location access denied. Using saved profile/farm location instead.")
+        fetchUserLocation(userId)
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    )
+  }
+
+  const fetchUserLocation = async (userId: string) => {
+    try {
+      console.log('🔍 Fetching user location for userId:', userId)
+      const response = await fetch(`/api/users?userId=${userId}`)
+      const data = await response.json()
+      console.log('👤 User data:', data)
+
+      if (data.success && data.user?.location && data.user.location.trim() !== '') {
+        console.log('✅ Found user location:', data.user.location)
+        fetchWeatherForLocation(data.user.location, userId)
+        return
+      }
+
+      // Fallback to farm location if user location is empty
+      console.log('🏡 Trying farm location...')
+      const farmResponse = await fetch(`/api/farms?userId=${userId}`)
+      const farmData = await farmResponse.json()
+      console.log('🏡 Farm data:', farmData)
+
+      if (farmData.success && farmData.farm?.location && farmData.farm.location.trim() !== '') {
+        console.log('✅ Found farm location:', farmData.farm.location)
+        fetchWeatherForLocation(farmData.farm.location, userId)
+        return
+      }
+
+      console.log('⚠️ No location found in user profile or farm.')
+      setError("No location set. Please set your location in Personal Information (Profile Settings) or Farm Details for accurate climate and weather data.")
+    } catch (error) {
+      console.error('❌ Failed to fetch user location:', error)
+      setError("Unable to fetch location. Please set your location in Personal Information.")
+    }
+  }
+
+  const fetchWeatherForLocation = async (location: string, userId?: string) => {
     try {
       setLoading(true)
       setError("")
+      
+      console.log('🌦️ Fetching weather for location:', location)
+
+      // Use userId parameter or fall back to user state
+      const userIdToUse = userId || user?.id
+
+      if (!userIdToUse) {
+        throw new Error('User ID is required')
+      }
 
       // Call our backend API instead of calling Open-Meteo directly
-      const response = await fetch(
-        `/api/weather?location=${encodeURIComponent(location)}&userId=${user.id}`
-      )
+      const url = `/api/weather?location=${encodeURIComponent(location)}&userId=${userIdToUse}`
+      console.log('📡 API URL:', url)
+      
+      const response = await fetch(url)
+      
+      console.log('📡 Response status:', response.status)
 
       if (!response.ok) {
         const errorData = await response.json()
+        console.error('❌ Weather API error:', errorData)
         throw new Error(errorData.error || 'Failed to fetch weather data')
       }
 
       const data = await response.json()
+      console.log('✅ Weather data received:', data)
 
       setWeatherData({
-        locationLabel: data.locationLabel,
+        locationLabel: data.locationLabel || location,
+        coordinates: data.coordinates || { lat: 0, lon: 0 },
         lastPeriod: data.lastPeriod,
         nextPeriod: data.nextPeriod,
       })
@@ -170,10 +275,11 @@ export default function ClimatePage() {
       if (data.cached && data.stale) {
         setError(`Showing cached data from ${Math.floor(data.cacheAge / 60)} minutes ago. Live data currently unavailable.`)
       } else if (data.cached) {
-        // Using fresh cache, no error message needed
+        console.log('📦 Using cached data')
       }
 
     } catch (err: any) {
+      console.error('❌ Weather fetch error:', err)
       setError(err?.message || "Weather service is currently unavailable")
     } finally {
       setLoading(false)
@@ -231,6 +337,9 @@ export default function ClimatePage() {
 
   const tempChange = weatherData.nextPeriod.temperature - weatherData.lastPeriod.temperature
   const rainChange = weatherData.nextPeriod.rainfall - weatherData.lastPeriod.rainfall
+  const surfaceTemp = weatherData.lastPeriod.temperature - 2
+  const depthTemp = weatherData.lastPeriod.temperature - 0.8
+  const soilMoisture = 14
 
   return (
     <div className="flex min-h-screen bg-gradient-to-br from-green-50 via-blue-50 to-emerald-50 dark:from-gray-900 dark:via-green-900/20 dark:to-emerald-900/20">
@@ -246,111 +355,129 @@ export default function ClimatePage() {
               <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">📍 Location: {weatherData.locationLabel}</p>
             )}
             {error && (
-              <p className="text-sm text-red-600 dark:text-red-400 mt-2">⚠️ {error}</p>
+              <Alert className="mt-4 border-orange-200 bg-orange-50 dark:bg-orange-900/20">
+                <AlertTriangle className="h-4 w-4 text-orange-600" />
+                <AlertDescription className="text-orange-800 dark:text-orange-300 flex items-center justify-between">
+                  <span>{error}</span>
+                  <Button 
+                    size="sm" 
+                    variant="outline" 
+                    className="ml-4"
+                    onClick={() => router.push('/personal')}
+                  >
+                    <Settings className="h-4 w-4 mr-2" />
+                    Set Location
+                  </Button>
+                </AlertDescription>
+              </Alert>
             )}
           </div>
 
-          {/* Quick Stats Dashboard */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-            <Card className="backdrop-blur-md bg-gradient-to-br from-orange-50 to-red-50 dark:from-orange-900/20 dark:to-red-900/20 border-white/20">
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-gray-600 dark:text-gray-400">Current Temp</p>
-                    <p className="text-3xl font-bold text-orange-600 dark:text-orange-400">
-                      {weatherData.lastPeriod.temperature.toFixed(1)}°C
-                    </p>
-                    <div className="flex items-center mt-1">
-                      {tempChange > 0 ? (
-                        <TrendingUp className="h-4 w-4 text-red-500 mr-1" />
-                      ) : (
-                        <TrendingDown className="h-4 w-4 text-blue-500 mr-1" />
-                      )}
-                      <span className="text-xs text-gray-600 dark:text-gray-400">
-                        {tempChange > 0 ? '+' : ''}{tempChange.toFixed(1)}°C forecast
-                      </span>
+          {/* Field Overview */}
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 mb-8">
+            <Card className="xl:col-span-2 backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20">
+              <CardHeader className="flex flex-row items-center justify-between">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <MapPin className="h-5 w-5 text-blue-500" />
+                    Field Map
+                  </CardTitle>
+                  <CardDescription>{weatherData.locationLabel || "Loading location..."}</CardDescription>
+                </div>
+                <div className="text-xs text-gray-500 dark:text-gray-400">Map Overview</div>
+              </CardHeader>
+              <CardContent className="p-0">
+                <div className="h-[420px] w-full">
+                  <WeatherLocationMap
+                    lat={weatherData.coordinates.lat}
+                    lon={weatherData.coordinates.lon}
+                    locationName={weatherData.locationLabel}
+                    temperature={weatherData.lastPeriod.temperature}
+                    rainfall={weatherData.lastPeriod.rainfall}
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <div className="space-y-6">
+              <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20">
+                <CardHeader>
+                  <CardTitle className="text-sm text-gray-500 dark:text-gray-400">Current</CardTitle>
+                  <CardDescription className="text-lg font-semibold text-gray-900 dark:text-white">Weather</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <Cloud className="h-6 w-6 text-gray-500" />
+                      <div>
+                        <p className="text-sm text-gray-600 dark:text-gray-400">Overcast clouds</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-500">No precipitation within the hour</p>
+                      </div>
+                    </div>
+                    <div className="text-2xl font-semibold text-gray-900 dark:text-white">
+                      {weatherData.lastPeriod.temperature.toFixed(1)}°
                     </div>
                   </div>
-                  <Thermometer className="h-12 w-12 text-orange-400 opacity-20" />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="backdrop-blur-md bg-gradient-to-br from-blue-50 to-cyan-50 dark:from-blue-900/20 dark:to-cyan-900/20 border-white/20">
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-gray-600 dark:text-gray-400">Total Rainfall</p>
-                    <p className="text-3xl font-bold text-blue-600 dark:text-blue-400">
-                      {weatherData.lastPeriod.rainfall.toFixed(0)}mm
-                    </p>
-                    <div className="flex items-center mt-1">
-                      {rainChange > 0 ? (
-                        <TrendingUp className="h-4 w-4 text-blue-500 mr-1" />
-                      ) : (
-                        <TrendingDown className="h-4 w-4 text-orange-500 mr-1" />
-                      )}
-                      <span className="text-xs text-gray-600 dark:text-gray-400">
-                        {rainChange > 0 ? '+' : ''}{rainChange.toFixed(0)}mm expected
-                      </span>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="rounded-lg border border-orange-500/40 bg-orange-500/10 px-4 py-3">
+                      <div className="flex items-center gap-2 text-xs text-orange-300">
+                        <Thermometer className="h-4 w-4" /> Avg Temp
+                      </div>
+                      <div className="text-xl font-semibold text-orange-300">
+                        {weatherData.lastPeriod.temperature.toFixed(1)}°C
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
+                      <div className="flex items-center gap-2 text-xs text-blue-300">
+                        <Droplets className="h-4 w-4" /> Total Rainfall
+                      </div>
+                      <div className="text-xl font-semibold text-blue-300">
+                        {weatherData.lastPeriod.rainfall.toFixed(1)}mm
+                      </div>
                     </div>
                   </div>
-                  <Droplets className="h-12 w-12 text-blue-400 opacity-20" />
-                </div>
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
 
-            <Card className="backdrop-blur-md bg-gradient-to-br from-green-50 to-emerald-50 dark:from-green-900/20 dark:to-emerald-900/20 border-white/20">
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-gray-600 dark:text-gray-400">Humidity</p>
-                    <p className="text-3xl font-bold text-green-600 dark:text-green-400">
-                      65%
-                    </p>
-                    <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">
-                      Optimal for crops
-                    </p>
+              <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20">
+                <CardHeader>
+                  <CardTitle className="text-sm text-gray-500 dark:text-gray-400">Current</CardTitle>
+                  <CardDescription className="text-lg font-semibold text-gray-900 dark:text-white">Soil data</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-gray-600 dark:text-gray-400">Temperature at the surface</span>
+                    <span className="text-gray-900 dark:text-white">{surfaceTemp.toFixed(1)}°</span>
                   </div>
-                  <Activity className="h-12 w-12 text-green-400 opacity-20" />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="backdrop-blur-md bg-gradient-to-br from-yellow-50 to-amber-50 dark:from-yellow-900/20 dark:to-amber-900/20 border-white/20">
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-gray-600 dark:text-gray-400">Crop Health</p>
-                    <p className="text-3xl font-bold text-yellow-600 dark:text-yellow-400">
-                      Good
-                    </p>
-                    <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">
-                      75% optimal conditions
-                    </p>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-gray-600 dark:text-gray-400">Temperature at the depth of 10cm</span>
+                    <span className="text-gray-900 dark:text-white">{depthTemp.toFixed(1)}°</span>
                   </div>
-                  <Sun className="h-12 w-12 text-yellow-400 opacity-20" />
-                </div>
-              </CardContent>
-            </Card>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-gray-600 dark:text-gray-400">Soil moisture</span>
+                    <span className="text-gray-900 dark:text-white">{soilMoisture}%</span>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
           </div>
 
-          {/* Advanced Visualizations with Tabs */}
-          <Tabs defaultValue="trends" className="mb-8">
-            <TabsList className="grid w-full grid-cols-4 lg:w-auto">
-              <TabsTrigger value="trends">Trends</TabsTrigger>
-              <TabsTrigger value="forecast">Forecast</TabsTrigger>
-              <TabsTrigger value="comparison">Compare</TabsTrigger>
-              <TabsTrigger value="radar">Analysis</TabsTrigger>
+          {/* Forecast */}
+          <Tabs defaultValue="daily" className="mb-8">
+            <TabsList className="grid w-full grid-cols-2 lg:grid-cols-4">
+              <TabsTrigger value="daily">Daily Forecast</TabsTrigger>
+              <TabsTrigger value="historical-weather">Historical Weather</TabsTrigger>
+              <TabsTrigger value="historical-soil">Historical Soil</TabsTrigger>
+              <TabsTrigger value="accumulated">Accumulated</TabsTrigger>
             </TabsList>
 
-            {/* Historical Trends Tab */}
-            <TabsContent value="trends" className="space-y-4">
+            {/* Historical Weather Tab */}
+            <TabsContent value="historical-weather" className="space-y-4">
               <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20">
                 <CardHeader>
                   <CardTitle className="flex items-center">
                     <Activity className="mr-2 h-5 w-5 text-blue-600" />
-                    30-Day Historical Weather Trends
+                    Historical Weather
                   </CardTitle>
                   <CardDescription>Temperature, rainfall, and humidity patterns over the past month</CardDescription>
                 </CardHeader>
@@ -414,15 +541,15 @@ export default function ClimatePage() {
               </Card>
             </TabsContent>
 
-            {/* Forecast Tab */}
-            <TabsContent value="forecast" className="space-y-4">
+            {/* Daily Forecast Tab */}
+            <TabsContent value="daily" className="space-y-4">
               <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20">
                 <CardHeader>
                   <CardTitle className="flex items-center">
                     <Cloud className="mr-2 h-5 w-5 text-green-600" />
-                    14-Day Weather Forecast
+                    Daily Forecast
                   </CardTitle>
-                  <CardDescription>AI-powered predictions for the next two weeks</CardDescription>
+                  <CardDescription>Daily forecast for the next two weeks</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <ChartContainer config={chartConfig} className="h-[400px] w-full">
@@ -482,15 +609,15 @@ export default function ClimatePage() {
               </Card>
             </TabsContent>
 
-            {/* Comparison Tab */}
-            <TabsContent value="comparison" className="space-y-4">
+            {/* Accumulated Tab */}
+            <TabsContent value="accumulated" className="space-y-4">
               <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20">
                 <CardHeader>
                   <CardTitle className="flex items-center">
                     <TrendingUp className="mr-2 h-5 w-5 text-purple-600" />
-                    Past vs Forecast Comparison
+                    Accumulated Overview
                   </CardTitle>
-                  <CardDescription>Compare historical data with future predictions and optimal values</CardDescription>
+                  <CardDescription>Past vs forecast totals and optimal benchmarks</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <ChartContainer config={chartConfig} className="h-[400px] w-full">
@@ -518,15 +645,15 @@ export default function ClimatePage() {
               </Card>
             </TabsContent>
 
-            {/* Radar Analysis Tab */}
-            <TabsContent value="radar" className="space-y-4">
+            {/* Historical Soil Tab */}
+            <TabsContent value="historical-soil" className="space-y-4">
               <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20">
                 <CardHeader>
                   <CardTitle className="flex items-center">
                     <Activity className="mr-2 h-5 w-5 text-cyan-600" />
-                    Multi-Dimensional Weather Analysis
+                    Historical Soil
                   </CardTitle>
-                  <CardDescription>Comprehensive view of all weather parameters and crop conditions</CardDescription>
+                  <CardDescription>Soil-related indicators and crop conditions</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <ChartContainer config={chartConfig} className="h-[400px] w-full">

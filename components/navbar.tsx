@@ -6,14 +6,17 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { User, Menu, X, Leaf } from "lucide-react"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { LanguageToggle } from "@/components/language-toggle"
 import { useRouter } from "next/navigation"
+import { useLanguage } from "@/contexts/language-context"
 
 export function Navbar() {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const router = useRouter()
+  const { t } = useLanguage()
 
   const navigateProtected = (path: string) => {
-    const isLoggedIn = typeof window !== "undefined" && !!localStorage.getItem("currentUser")
+    const isLoggedIn = typeof window !== "undefined" && !!localStorage.getItem("agriAI_currentUser")
     router.push(isLoggedIn ? path : "/signup")
     setIsMenuOpen(false)
   }
@@ -31,8 +34,9 @@ export function Navbar() {
           {/* Desktop Menu (removed links per request) */}
           <div className="hidden md:flex items-center space-x-8" />
 
-          {/* Right Side - Theme toggle & Profile */}
+          {/* Right Side - Language toggle, Theme toggle & Profile */}
           <div className="hidden md:flex items-center space-x-2">
+            <LanguageToggle />
             <ThemeToggle />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -42,16 +46,16 @@ export function Navbar() {
               </DropdownMenuTrigger>
               <DropdownMenuContent className="backdrop-blur-md bg-white/90 dark:bg-black/90">
                 <DropdownMenuItem onSelect={(e) => { e.preventDefault(); navigateProtected("/personal") }}>
-                  Personal
+                  {t('personal')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={(e) => { e.preventDefault(); navigateProtected("/farm") }}>
-                  Farm
+                  {t('farm')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={(e) => { e.preventDefault(); navigateProtected("/dashboard") }}>
-                  Dashboard
+                  {t('dashboard')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={(e) => { e.preventDefault(); navigateProtected("/history") }}>
-                  Plan Report
+                  {t('history')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -75,7 +79,8 @@ export function Navbar() {
           <div className="md:hidden py-4 backdrop-blur-md bg-white/10 dark:bg-black/10 rounded-lg mt-2">
             <div className="flex flex-col space-y-2">
               {/* No top-level links as requested */}
-              <div className="px-4 py-2">
+              <div className="px-4 py-2 flex gap-2">
+                <LanguageToggle />
                 <ThemeToggle />
               </div>
               <div className="border-t border-white/20 pt-2 mt-2">

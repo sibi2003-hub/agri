@@ -13,6 +13,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Sidebar } from "@/components/sidebar"
 import { Truck, TrendingUp, MapPin, IndianRupee, Plus, X } from "lucide-react"
 import { useRouter } from "next/navigation"
+import CustomerLocationMap, { LOCATION_COORDINATES } from "@/components/customer-location-map"
 
 // Random Indian locations for different regions
 const INDIAN_LOCATIONS = {
@@ -197,65 +198,96 @@ export default function SalesPage() {
   const [error, setError] = useState("")
 
   useEffect(() => {
-    const currentUser = localStorage.getItem("currentUser")
+    const currentUser = localStorage.getItem("agriAI_currentUser")
     if (!currentUser) {
       router.push("/login")
       return
     }
 
     const userData = JSON.parse(currentUser)
-    setUser(userData)
+    const userId = userData._id || userData.id
+    setUser({ ...userData, id: userId })
 
-    // Get selected crop from crop selection or farm data
-    const cropPlan = localStorage.getItem(`plan_${userData.id}`)
-    if (cropPlan) {
-      const plan = JSON.parse(cropPlan)
-      if (plan.length > 0) {
-        const cropKey = plan[0].key
+    // Get selected crop from history
+    fetchCropPlan(userId)
+  }, [router])
+
+  const fetchCropPlan = async (userId: string) => {
+    try {
+      const response = await fetch(`/api/history?userId=${userId}`)
+      const data = await response.json()
+      
+      if (data.success && data.history && data.history.length > 0) {
+        const cropKey = data.history[0].key
         setSelectedCrop(cropKey)
         setSalesData(CROP_SALES_DATA[cropKey as keyof typeof CROP_SALES_DATA] || [])
       }
+    } catch (error) {
+      console.error('Failed to fetch crop plan:', error)
     }
-  }, [router])
+  }
 
-  const addLocationToCropPlan = (locationData: any) => {
+  const addLocationToCropPlan = async (locationData: any) => {
     if (!user || !selectedCrop) return
 
-    const key = `plan_${user.id}`
-    const existing = JSON.parse(localStorage.getItem(key) || "[]") as any[]
-    
-    // Find the crop in the plan
-    const cropIndex = existing.findIndex((c) => c.key === selectedCrop)
-    
-    if (cropIndex !== -1) {
-      // Initialize locations array if it doesn't exist
-      if (!existing[cropIndex].locations) {
-        existing[cropIndex].locations = []
-      }
+    try {
+      // Fetch current history
+      const historyResponse = await fetch(`/api/history?userId=${user.id}`)
+      const historyData = await historyResponse.json()
       
-      // Check if location already exists
-      const existingLocationIndex = existing[cropIndex].locations.findIndex(
-        (l: any) => l.name === locationData.name && l.region === locationData.region
-      )
+      const existing = historyData.success ? historyData.history : []
       
-      if (existingLocationIndex === -1) {
-        // Add new location to the crop plan
-        const locationToAdd = {
-          ...locationData,
-          id: Date.now().toString(),
-          addedAt: new Date().toISOString(),
-          isCustom: true
+      // Find the crop in the plan
+      const cropIndex = existing.findIndex((c: any) => c.key === selectedCrop)
+      
+      if (cropIndex !== -1) {
+        // Initialize locations array if it doesn't exist
+        if (!existing[cropIndex].locations) {
+          existing[cropIndex].locations = []
         }
         
-        existing[cropIndex].locations.push(locationToAdd)
-        localStorage.setItem(key, JSON.stringify(existing))
+        // Check if location already exists
+        const existingLocationIndex = existing[cropIndex].locations.findIndex(
+          (l: any) => l.name === locationData.name && l.region === locationData.region
+        )
         
-        setSuccess(`Added ${locationData.name}, ${locationData.region} to ${selectedCrop} plan!`)
-        setTimeout(() => setSuccess(""), 3000)
-      } else {
-        setError(`${locationData.name}, ${locationData.region} is already in your ${selectedCrop} plan`)
-        setTimeout(() => setSuccess(""), 3000)
+        if (existingLocationIndex === -1) {
+          // Add new location to the crop plan
+          const locationToAdd = {
+            ...locationData,
+            id: Date.now().toString(),
+            addedAt: new Date().toISOString(),
+            isCustom: true
+          }
+          
+          existing[cropIndex].locations.push(locationToAdd)
+          
+          // Update via API
+          const response = await fetch('/api/history', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              userId: user.id,
+              key: selectedCrop,
+              locations: existing[cropIndex].locations,
+            }),
+          })
+          
+          if (!response.ok) {
+            throw new Error('Failed to save location')
+          }
+          
+          // Show success message (stays visible until manually cleared)
+          setSuccess(`✓ Saved! Added ${locationData.name}, ${locationData.region} to ${selectedCrop} plan`)
+        } else {
+          setError(`${locationData.name}, ${locationData.region} is already in your ${selectedCrop} plan`)
+        }
       }
+    } catch (error) {
+      console.error('Failed to add location to plan:', error)
+      setError('Failed to add location to plan. Please try again.')
     }
   }
 
@@ -379,6 +411,20 @@ export default function SalesPage() {
     return cropNames[cropKey] || cropKey.charAt(0).toUpperCase() + cropKey.slice(1)
   }
 
+  const customerLocations = salesData
+    .map((item) => {
+      const coords = LOCATION_COORDINATES[item.location]
+      if (!coords) return null
+      return {
+        location: item.location,
+        lat: coords.lat,
+        lon: coords.lon,
+        volume: item.volume,
+        avgPrice: item.avgPrice,
+      }
+    })
+    .filter(Boolean)
+
   return (
     <div className="flex min-h-screen bg-gradient-to-br from-green-50 via-blue-50 to-emerald-50 dark:from-gray-900 dark:via-green-900/20 dark:to-emerald-900/20">
       <Sidebar />
@@ -493,8 +539,11 @@ export default function SalesPage() {
                     </div>
                   
                   {error && (
-                    <Alert className="border-red-200 bg-red-50 dark:bg-red-900/20">
+                    <Alert className="border-red-200 bg-red-50 dark:bg-red-900/20 flex items-center justify-between">
                       <AlertDescription className="text-red-700 dark:text-red-400">{error}</AlertDescription>
+                      <button onClick={() => setError("")} className="text-red-700 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300">
+                        <X className="h-4 w-4" />
+                      </button>
                     </Alert>
                   )}
                   
@@ -511,9 +560,32 @@ export default function SalesPage() {
             </Dialog>
           </div>
 
+          {/* Customer Location Map */}
+          {customerLocations.length > 0 && (
+            <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20 mb-8">
+              <CardHeader>
+                <CardTitle className="flex items-center">
+                  <MapPin className="mr-2 h-5 w-5 text-blue-600" />
+                  Customer Locations
+                </CardTitle>
+                <CardDescription>
+                  Visual overview of customer regions for {selectedCrop ? getCropDisplayName(selectedCrop) : "your selected crop"}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-0">
+                <div className="h-[420px] w-full">
+                  <CustomerLocationMap customers={customerLocations as any[]} />
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {success && (
-            <Alert className="mb-6 border-green-200 bg-green-50 dark:bg-green-900/20">
+            <Alert className="mb-6 border-green-200 bg-green-50 dark:bg-green-900/20 flex items-center justify-between">
               <AlertDescription className="text-green-700 dark:text-green-400">{success}</AlertDescription>
+              <button onClick={() => setSuccess("")} className="text-green-700 dark:text-green-400 hover:text-green-800 dark:hover:text-green-300">
+                <X className="h-4 w-4" />
+              </button>
             </Alert>
           )}
 

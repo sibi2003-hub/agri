@@ -11,9 +11,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Sidebar } from "@/components/sidebar"
 import { User, Save, Eye, EyeOff } from "lucide-react"
 import { useRouter } from "next/navigation"
+import { useLanguage } from "@/contexts/language-context"
 
 export default function PersonalPage() {
   const router = useRouter()
+  const { t } = useLanguage()
   const [user, setUser] = useState<any>(null)
   const [formData, setFormData] = useState({
     name: "",
@@ -27,38 +29,54 @@ export default function PersonalPage() {
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
 
+  const normalizeUserId = (rawId: any) => {
+    if (!rawId) return ""
+    if (typeof rawId === "string") return rawId
+    if (typeof rawId === "object") {
+      if (rawId.$oid && typeof rawId.$oid === "string") return rawId.$oid
+      if (Array.isArray(rawId.id?.data)) {
+        return rawId.id.data
+          .map((byte: number) => byte.toString(16).padStart(2, "0"))
+          .join("")
+      }
+    }
+    return ""
+  }
+
   useEffect(() => {
-    const currentUser = localStorage.getItem("currentUser")
+    const currentUser = localStorage.getItem("agriAI_currentUser")
     if (!currentUser) {
       router.push("/login")
       return
     }
 
     const userData = JSON.parse(currentUser)
-    setUser(userData)
+    // Ensure userId is available (MongoDB uses _id)
+    const userId = normalizeUserId(userData._id) || userData.id
+    setUser({ ...userData, id: userId, _id: userId })
 
-    // Load existing personal data
-    const personal = localStorage.getItem(`personal_${userData.id}`)
-    if (personal) {
-      const personalData = JSON.parse(personal)
-      setFormData({
-        name: personalData.name || userData.name,
-        gmail: personalData.gmail || userData.gmail,
-        location: personalData.location || "",
-        password: "",
-        confirmPassword: "",
-      })
-    } else {
-      // Use signup data as defaults
-      setFormData({
-        name: userData.name,
-        gmail: userData.gmail,
-        location: "",
-        password: "",
-        confirmPassword: "",
-      })
-    }
+    // Fetch user data from database
+    fetchUserData(userId)
   }, [router])
+
+  const fetchUserData = async (userId: string) => {
+    try {
+      const response = await fetch(`/api/users?userId=${userId}`)
+      const data = await response.json()
+
+      if (data.success && data.user) {
+        setFormData({
+          name: data.user.name || '',
+          gmail: data.user.gmail || '',
+          location: data.user.location || '',
+          password: '',
+          confirmPassword: '',
+        })
+      }
+    } catch (error) {
+      console.error('Failed to fetch user data:', error)
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -66,56 +84,82 @@ export default function PersonalPage() {
     setSuccess("")
     setLoading(true)
 
+    if (!user?.id) {
+      setError(t('failedToUpdate'))
+      setLoading(false)
+      return
+    }
+
     // Validation for password change
     if (formData.password && formData.password !== formData.confirmPassword) {
-      setError("Passwords do not match")
+      setError(t('passwordsNotMatch'))
       setLoading(false)
       return
     }
 
     if (formData.password && formData.password.length < 6) {
-      setError("Password must be at least 6 characters")
+      setError(t('passwordMinLength'))
       setLoading(false)
       return
     }
 
     try {
-      // Update personal data
-      const personalData = {
-        name: formData.name,
-        gmail: formData.gmail,
+      // Update user profile via API
+      const updateData: any = {
+        userId: user.id,
         location: formData.location,
-        updatedAt: new Date().toISOString(),
       }
 
-      localStorage.setItem(`personal_${user.id}`, JSON.stringify(personalData))
-
-      // Update password if provided
+      // Only include password if provided
       if (formData.password) {
-        const users = JSON.parse(localStorage.getItem("users") || "[]")
-        const userIndex = users.findIndex((u: any) => u.id === user.id)
-        if (userIndex !== -1) {
-          users[userIndex].password = formData.password
-          localStorage.setItem("users", JSON.stringify(users))
-
-          // Update current user
-          const updatedUser = { ...user, password: formData.password }
-          localStorage.setItem("currentUser", JSON.stringify(updatedUser))
-          setUser(updatedUser)
-        }
+        updateData.password = formData.password
       }
 
-      setSuccess("Personal information updated successfully!")
-      setFormData({ ...formData, password: "", confirmPassword: "" })
-    } catch (err) {
-      setError("Failed to update personal information")
+      const response = await fetch('/api/users', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(updateData),
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to update profile')
+      }
+
+      // Update local user object
+      if (data.user) {
+        const updatedUser = { ...user, ...data.user }
+        localStorage.setItem("agriAI_currentUser", JSON.stringify(updatedUser))
+        setUser(updatedUser)
+        
+        // Update form data with saved values to show they persist
+        setFormData({
+          name: data.user.name || formData.name,
+          gmail: data.user.gmail || formData.gmail,
+          location: data.user.location || formData.location,
+          password: "",
+          confirmPassword: "",
+        })
+      }
+
+      setSuccess(t('personalInfoUpdated'))
+      
+      // Auto-dismiss success message after 5 seconds
+      setTimeout(() => {
+        setSuccess("")
+      }, 5000)
+    } catch (err: any) {
+      setError(err.message || t('failedToUpdate'))
     }
 
     setLoading(false)
   }
 
   if (!user) {
-    return <div>Loading...</div>
+    return <div>{t('loading')}</div>
   }
 
   return (
@@ -124,23 +168,23 @@ export default function PersonalPage() {
       <div className="flex-1 p-6 md:ml-64">
         <div className="max-w-2xl mx-auto">
           <div className="mb-8">
-            <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">Personal Information</h1>
-            <p className="text-gray-600 dark:text-gray-400">Manage your profile details and account settings</p>
+            <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">{t('personalInfoTitle')}</h1>
+            <p className="text-gray-600 dark:text-gray-400">{t('personalInfoSubtitle')}</p>
           </div>
 
           <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20 shadow-xl">
             <CardHeader>
               <CardTitle className="flex items-center">
                 <User className="mr-2 h-5 w-5 text-green-600" />
-                Profile Settings
+                {t('profileSettings')}
               </CardTitle>
-              <CardDescription>Update your personal information and change your password</CardDescription>
+              <CardDescription>{t('updatePersonalInfo')}</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSubmit} className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="name">Full Name</Label>
+                    <Label htmlFor="name">{t('fullName')}</Label>
                     <Input
                       id="name"
                       type="text"
@@ -148,12 +192,12 @@ export default function PersonalPage() {
                       readOnly
                       className="backdrop-blur-sm bg-gray-100/50 dark:bg-gray-800/50 cursor-not-allowed"
                     />
-                    <p className="text-xs text-gray-500">Name cannot be changed after signup</p>
+                    <p className="text-xs text-gray-500">{t('nameCannotChange')}</p>
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="gmail">Email Address</Label>
+                  <Label htmlFor="gmail">{t('email')}</Label>
                   <Input
                     id="gmail"
                     type="email"
@@ -161,26 +205,30 @@ export default function PersonalPage() {
                     readOnly
                     className="backdrop-blur-sm bg-gray-100/50 dark:bg-gray-800/50 cursor-not-allowed"
                   />
-                  <p className="text-xs text-gray-500">Email cannot be changed after signup</p>
+                  <p className="text-xs text-gray-500">{t('emailCannotChange')}</p>
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="location">Location</Label>
+                  <Label htmlFor="location">{t('location')}</Label>
                   <Input
                     id="location"
                     type="text"
                     value={formData.location}
                     onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                     className="backdrop-blur-sm bg-white/50 dark:bg-gray-800/50"
-                    placeholder="Enter your location (city, state, country)"
+                    placeholder={t('enterLocation')}
                   />
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    💡 This location will be used for climate and weather analysis reports. 
+                    Enter city name (e.g., "Mumbai, India" or "New York, USA")
+                  </p>
                 </div>
 
                 <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Change Password</h3>
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">{t('changePassword')}</h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label htmlFor="password">New Password</Label>
+                      <Label htmlFor="password">{t('newPassword')}</Label>
                       <div className="relative">
                         <Input
                           id="password"
@@ -188,7 +236,7 @@ export default function PersonalPage() {
                           value={formData.password}
                           onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                           className="backdrop-blur-sm bg-white/50 dark:bg-gray-800/50 pr-10"
-                          placeholder="Leave blank to keep current password"
+                          placeholder={t('leaveBlankPassword')}
                         />
                         <Button
                           type="button"
@@ -203,14 +251,14 @@ export default function PersonalPage() {
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="confirmPassword">Confirm New Password</Label>
+                      <Label htmlFor="confirmPassword">{t('confirmNewPassword')}</Label>
                       <Input
                         id="confirmPassword"
                         type={showPassword ? "text" : "password"}
                         value={formData.confirmPassword}
                         onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
                         className="backdrop-blur-sm bg-white/50 dark:bg-gray-800/50"
-                        placeholder="Confirm your new password"
+                        placeholder={t('confirmPasswordPlaceholder')}
                       />
                     </div>
                   </div>
@@ -230,7 +278,7 @@ export default function PersonalPage() {
 
                 <Button type="submit" className="w-full bg-green-600 hover:bg-green-700" disabled={loading}>
                   <Save className="mr-2 h-4 w-4" />
-                  {loading ? "Saving..." : "Save Changes"}
+                  {loading ? t('saving') : t('saveChanges')}
                 </Button>
               </form>
             </CardContent>

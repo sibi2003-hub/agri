@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import dynamic from "next/dynamic"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -13,6 +14,18 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Sidebar } from "@/components/sidebar"
 import { Bug, ThumbsUp, ThumbsDown, IndianRupee, Plus, X, Check } from "lucide-react"
 import { useRouter } from "next/navigation"
+
+// Dynamically import the map component to avoid SSR issues with Leaflet
+const PesticideShopsMap = dynamic(() => import("@/components/pesticide-shops-map"), {
+  ssr: false,
+  loading: () => (
+    <Card className="backdrop-blur-md bg-white/70 dark:bg-gray-900/70 border-white/20 mt-6">
+      <CardContent className="flex items-center justify-center h-96">
+        <p className="text-gray-600 dark:text-gray-400">Loading map...</p>
+      </CardContent>
+    </Card>
+  ),
+})
 
 // Crop-specific pesticide recommendations
 const CROP_PESTICIDE_DATA = {
@@ -222,6 +235,7 @@ export default function PesticidePage() {
   const [user, setUser] = useState<any>(null)
   const [selectedCrop, setSelectedCrop] = useState<string>("")
   const [pesticideData, setPesticideData] = useState(CROP_PESTICIDE_DATA.default)
+  const [planHistory, setPlanHistory] = useState<any[]>([])
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false)
   const [newPesticide, setNewPesticide] = useState({
     name: "",
@@ -236,65 +250,99 @@ export default function PesticidePage() {
   const [error, setError] = useState("")
 
   useEffect(() => {
-    const currentUser = localStorage.getItem("currentUser")
+    const currentUser = localStorage.getItem("agriAI_currentUser")
     if (!currentUser) {
       router.push("/login")
       return
     }
 
     const userData = JSON.parse(currentUser)
-    setUser(userData)
+    const userId = userData._id || userData.id
+    setUser({ ...userData, id: userId })
 
-    // Get selected crop from crop selection or farm data
-    const cropPlan = localStorage.getItem(`plan_${userData.id}`)
-    if (cropPlan) {
-      const plan = JSON.parse(cropPlan)
-      if (plan.length > 0) {
-        const cropKey = plan[0].key
-        setSelectedCrop(cropKey)
-        setPesticideData(CROP_PESTICIDE_DATA[cropKey as keyof typeof CROP_PESTICIDE_DATA] || CROP_PESTICIDE_DATA.default)
-      }
-    }
+    // Get selected crop from history
+    fetchCropPlan(userId)
   }, [router])
 
-  const addPesticideAsSeedToCropPlan = (pesticide: any) => {
+  const fetchCropPlan = async (userId: string) => {
+    try {
+      const response = await fetch(`/api/history?userId=${userId}`)
+      const data = await response.json()
+      
+      if (data.success && data.history && data.history.length > 0) {
+        setPlanHistory(data.history)
+        const cropKey = data.history[0].key
+        setSelectedCrop(cropKey)
+        setPesticideData(CROP_PESTICIDE_DATA[cropKey as keyof typeof CROP_PESTICIDE_DATA] || CROP_PESTICIDE_DATA.default)
+      } else {
+        setPlanHistory([])
+      }
+    } catch (error) {
+      console.error('Failed to fetch crop plan:', error)
+    }
+  }
+
+  const addPesticideAsSeedToCropPlan = async (pesticide: any) => {
     if (!user || !selectedCrop) return
 
-    const key = `plan_${user.id}`
-    const existing = JSON.parse(localStorage.getItem(key) || "[]") as any[]
-    
-    // Find the crop in the plan
-    const cropIndex = existing.findIndex((c) => c.key === selectedCrop)
-    
-    if (cropIndex !== -1) {
-      // Initialize seeds array if it doesn't exist
-      if (!existing[cropIndex].seeds) {
-        existing[cropIndex].seeds = []
-      }
+    try {
+      // Fetch current history
+      const historyResponse = await fetch(`/api/history?userId=${user.id}`)
+      const historyData = await historyResponse.json()
       
-      // Check if pesticide already exists as a seed
-      const existingSeedIndex = existing[cropIndex].seeds.findIndex(
-        (s: any) => s.name === pesticide.name
-      )
+      const existing = historyData.success ? historyData.history : []
       
-      if (existingSeedIndex === -1) {
-        // Add pesticide as a seed to the crop plan
-        const seedToAdd = {
-          ...pesticide,
-          id: Date.now().toString(),
-          addedAt: new Date().toISOString(),
-          isCustom: pesticide.isCustom || false
+      // Find the crop in the plan
+      const cropIndex = existing.findIndex((c: any) => c.key === selectedCrop)
+      
+      if (cropIndex !== -1) {
+        // Initialize seeds array if it doesn't exist
+        if (!existing[cropIndex].seeds) {
+          existing[cropIndex].seeds = []
         }
         
-        existing[cropIndex].seeds.push(seedToAdd)
-        localStorage.setItem(key, JSON.stringify(existing))
+        // Check if pesticide already exists as a seed
+        const existingSeedIndex = existing[cropIndex].seeds.findIndex(
+          (s: any) => s.name === pesticide.name
+        )
         
-        setSuccess(`Added ${pesticide.name} as seed to ${selectedCrop} plan!`)
-        setTimeout(() => setSuccess(""), 3000)
-      } else {
-        setError(`${pesticide.name} is already in your ${selectedCrop} plan as a seed`)
-        setTimeout(() => setError(""), 3000)
+        if (existingSeedIndex === -1) {
+          // Add pesticide as a seed to the crop plan
+          const seedToAdd = {
+            ...pesticide,
+            id: Date.now().toString(),
+            addedAt: new Date().toISOString(),
+            isCustom: pesticide.isCustom || false
+          }
+          
+          existing[cropIndex].seeds.push(seedToAdd)
+
+          setPlanHistory(existing)
+          
+          // Update via API
+          await fetch('/api/history', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              userId: user.id,
+              key: selectedCrop,
+              seeds: existing[cropIndex].seeds,
+            }),
+          })
+          
+          setSuccess(`Added ${pesticide.name} as seed to ${selectedCrop} plan!`)
+          setTimeout(() => setSuccess(""), 3000)
+        } else {
+          setError(`${pesticide.name} is already in your ${selectedCrop} plan as a seed`)
+          setTimeout(() => setError(""), 3000)
+        }
       }
+    } catch (error) {
+      console.error('Failed to add pesticide to plan:', error)
+      setError('Failed to add pesticide to plan')
+      setTimeout(() => setError(""), 3000)
     }
   }
 
@@ -330,22 +378,43 @@ export default function PesticidePage() {
     setError("")
   }
 
-  const removePesticideSeedFromPlan = (pesticideName: string) => {
+  const removePesticideSeedFromPlan = async (pesticideName: string) => {
     if (!user || !selectedCrop) return
 
-    const key = `plan_${user.id}`
-    const existing = JSON.parse(localStorage.getItem(key) || "[]") as any[]
-    
-    const cropIndex = existing.findIndex((c) => c.key === selectedCrop)
-    
-    if (cropIndex !== -1 && existing[cropIndex].seeds) {
-      existing[cropIndex].seeds = existing[cropIndex].seeds.filter(
-        (s: any) => s.name !== pesticideName
-      )
-      localStorage.setItem(key, JSON.stringify(existing))
+    try {
+      // Fetch current history
+      const historyResponse = await fetch(`/api/history?userId=${user.id}`)
+      const historyData = await historyResponse.json()
       
-      setSuccess(`Removed ${pesticideName} seed from ${selectedCrop} plan`)
-      setTimeout(() => setSuccess(""), 3000)
+      const existing = historyData.success ? historyData.history : []
+      
+      const cropIndex = existing.findIndex((c: any) => c.key === selectedCrop)
+      
+      if (cropIndex !== -1 && existing[cropIndex].seeds) {
+        existing[cropIndex].seeds = existing[cropIndex].seeds.filter(
+          (s: any) => s.name !== pesticideName
+        )
+
+        setPlanHistory(existing)
+        
+        // Update via API
+        await fetch('/api/history', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            userId: user.id,
+            key: selectedCrop,
+            seeds: existing[cropIndex].seeds,
+          }),
+        })
+        
+        setSuccess(`Removed ${pesticideName} seed from ${selectedCrop} plan`)
+        setTimeout(() => setSuccess(""), 3000)
+      }
+    } catch (error) {
+      console.error('Failed to remove pesticide from plan:', error)
     }
   }
 
@@ -364,9 +433,7 @@ export default function PesticidePage() {
   const isPesticideInPlanAsSeed = (pesticideName: string) => {
     if (!user || !selectedCrop) return false
     
-    const key = `plan_${user.id}`
-    const existing = JSON.parse(localStorage.getItem(key) || "[]") as any[]
-    const crop = existing.find((c) => c.key === selectedCrop)
+    const crop = planHistory.find((c) => c.key === selectedCrop)
     
     return crop?.seeds?.some((s: any) => s.name === pesticideName) || false
   }
@@ -699,6 +766,9 @@ export default function PesticidePage() {
                 })}
               </CardContent>
             </Card>
+
+            {/* Pesticide Shops Map */}
+            <PesticideShopsMap selectedCrop={selectedCrop} />
           </div>
 
           {/* Crop-Specific Notes */}

@@ -26,6 +26,8 @@ import {
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { useLanguage } from "@/contexts/language-context"
+import { LanguageToggle } from "@/components/language-toggle"
 
 interface SidebarProps {
   className?: string
@@ -34,6 +36,7 @@ interface SidebarProps {
 export function Sidebar({ className }: SidebarProps) {
   const pathname = usePathname()
   const router = useRouter()
+  const { t } = useLanguage()
   const [reportsOpen, setReportsOpen] = useState(false)
   const [isMobileOpen, setIsMobileOpen] = useState(false)
 
@@ -55,7 +58,10 @@ export function Sidebar({ className }: SidebarProps) {
           <Leaf className="h-8 w-8 text-green-600" />
           <span className="text-xl font-bold text-gray-900 dark:text-white">AgriAI</span>
         </div>
-        <ThemeToggle />
+        <div className="flex gap-2">
+          <LanguageToggle />
+          <ThemeToggle />
+        </div>
       </div>
 
       <ScrollArea className="p-4 pb-20">
@@ -68,25 +74,26 @@ export function Sidebar({ className }: SidebarProps) {
             }`}
           >
             <LayoutDashboard className="mr-2 h-4 w-4" />
-            Dashboard
+            {t('dashboard')}
           </Button>
 
-          <Button
-            onClick={() => navigateProtected("/reports/crop-selection")}
-            variant={pathname === "/reports/crop-selection" ? "default" : "ghost"}
-            className={`w-full justify-start ${
-              pathname === "/reports/crop-selection" ? "bg-green-600 text-white hover:bg-green-700" : "hover:bg-white/10"
-            }`}
-          >
-            <Leaf className="mr-2 h-4 w-4" />
-            Crop Selection
-          </Button>
+          <Link href="/reports/crop-selection">
+            <Button
+              variant={pathname === "/reports/crop-selection" ? "default" : "ghost"}
+              className={`w-full justify-start ${
+                pathname === "/reports/crop-selection" ? "bg-green-600 text-white hover:bg-green-700" : "hover:bg-white/10"
+              }`}
+            >
+              <Leaf className="mr-2 h-4 w-4" />
+              {t('cropSelection')}
+            </Button>
+          </Link>
 
           <Collapsible open={reportsOpen} onOpenChange={setReportsOpen}>
             <CollapsibleTrigger asChild>
               <Button variant="ghost" className="w-full justify-start hover:bg-white/10">
                 <FileText className="mr-2 h-4 w-4" />
-                Reports
+                {t('reports')}
                 {reportsOpen ? (
                   <ChevronDown className="ml-auto h-4 w-4" />
                 ) : (
@@ -104,7 +111,7 @@ export function Sidebar({ className }: SidebarProps) {
                   }`}
                 >
                   <DollarSign className="mr-2 h-3 w-3" />
-                  Spend
+                  {t('spend')}
                 </Button>
               </Link>
               <Link href="/reports/income">
@@ -116,7 +123,7 @@ export function Sidebar({ className }: SidebarProps) {
                   }`}
                 >
                   <TrendingUp className="mr-2 h-3 w-3" />
-                  Income
+                  {t('income')}
                 </Button>
               </Link>
               
@@ -129,7 +136,7 @@ export function Sidebar({ className }: SidebarProps) {
                   }`}
                 >
                   <Cloud className="mr-2 h-3 w-3" />
-                  Climate
+                  {t('climate')}
                 </Button>
               </Link>
               <Link href="/reports/pesticide">
@@ -143,7 +150,7 @@ export function Sidebar({ className }: SidebarProps) {
                   }`}
                 >
                   <Bug className="mr-2 h-3 w-3" />
-                  Pesticide
+                  {t('pesticide')}
                 </Button>
               </Link>
               <Link href="/reports/sales">
@@ -155,7 +162,7 @@ export function Sidebar({ className }: SidebarProps) {
                   }`}
                 >
                   <Truck className="mr-2 h-3 w-3" />
-                  Sales & Transport
+                  {t('sales')}
                 </Button>
               </Link>
               <Link href="/reports/yield">
@@ -167,7 +174,19 @@ export function Sidebar({ className }: SidebarProps) {
                   }`}
                 >
                   <BarChart3 className="mr-2 h-3 w-3" />
-                  Yield Analysis
+                  {t('yield')}
+                </Button>
+              </Link>
+              <Link href="/reports/market-prices">
+                <Button
+                  variant={pathname === "/reports/market-prices" ? "default" : "ghost"}
+                  size="sm"
+                  className={`w-full justify-start ${
+                    pathname === "/reports/market-prices" ? "bg-green-600 text-white hover:bg-green-700" : "hover:bg-white/10"
+                  }`}
+                >
+                  <TrendingUp className="mr-2 h-3 w-3" />
+                  Market Prices
                 </Button>
               </Link>
             </CollapsibleContent>
@@ -181,7 +200,7 @@ export function Sidebar({ className }: SidebarProps) {
             }`}
           >
             <History className="mr-2 h-4 w-4" />
-            Plan Report
+            {t('history')}
           </Button>
 
           <Button
@@ -192,7 +211,7 @@ export function Sidebar({ className }: SidebarProps) {
             }`}
           >
             <User className="mr-2 h-4 w-4" />
-            Personal
+            {t('personal')}
           </Button>
 
           <Button
@@ -203,7 +222,7 @@ export function Sidebar({ className }: SidebarProps) {
             }`}
           >
             <Tractor className="mr-2 h-4 w-4" />
-            Farm
+            {t('farm')}
           </Button>
         </nav>
       </ScrollArea>
@@ -215,7 +234,7 @@ export function Sidebar({ className }: SidebarProps) {
           onClick={handleLogout}
         >
           <LogOut className="mr-2 h-4 w-4" />
-          Logout
+          {t('logout')}
         </Button>
       </div>
     </div>

@@ -82,9 +82,12 @@ export default function YieldPage() {
   const [user, setUser] = useState<any>(null)
   const [selectedCrop, setSelectedCrop] = useState<string>("")
   const [yieldData, setYieldData] = useState(CROP_YIELD_DATA.default)
+  const [mongoYieldData, setMongoYieldData] = useState<any[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
 
   useEffect(() => {
-    const currentUser = localStorage.getItem("currentUser")
+    const currentUser = localStorage.getItem("agriAI_currentUser")
     if (!currentUser) {
       router.push("/login")
       return
@@ -98,12 +101,46 @@ export default function YieldPage() {
     if (cropPlan) {
       const plan = JSON.parse(cropPlan)
       if (plan.length > 0) {
-        const cropKey = plan[0].key
-        setSelectedCrop(cropKey)
-        setYieldData(CROP_YIELD_DATA[cropKey as keyof typeof CROP_YIELD_DATA] || CROP_YIELD_DATA.default)
+        const crop = plan[0].name?.toLowerCase() || ""
+        setSelectedCrop(crop)
+        fetchYieldData(crop, userData.id || userData._id)
       }
     }
   }, [router])
+
+  const fetchYieldData = async (crop: string, userId: string) => {
+    try {
+      setLoading(true)
+      setError("")
+
+      // Try to fetch from MongoDB first
+      const response = await fetch(`/api/yield?crop=${crop}&userId=${userId}`)
+      const data = await response.json()
+
+      if (response.ok && data.length > 0) {
+        setMongoYieldData(data)
+        setYieldData(data)
+      } else {
+        // Fall back to hardcoded data
+        const fallbackData = CROP_YIELD_DATA[crop as keyof typeof CROP_YIELD_DATA] || CROP_YIELD_DATA.default
+        setYieldData(fallbackData)
+      }
+    } catch (err) {
+      console.error('Error fetching yield data:', err)
+      // Use fallback data
+      const fallbackData = CROP_YIELD_DATA[crop as keyof typeof CROP_YIELD_DATA] || CROP_YIELD_DATA.default
+      setYieldData(fallbackData)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleCropChange = (crop: string) => {
+    setSelectedCrop(crop)
+    if (user?.id || user?._id) {
+      fetchYieldData(crop, user.id || user._id)
+    }
+  }
 
   const averageYield = yieldData.reduce((sum, item) => sum + item.yield, 0) / yieldData.length
   const currentYield = yieldData[yieldData.length - 1].yield

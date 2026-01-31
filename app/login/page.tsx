@@ -11,9 +11,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Leaf, ArrowLeft } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { useLanguage } from "@/contexts/language-context"
 
 export default function LoginPage() {
   const router = useRouter()
+  const { t } = useLanguage()
   const [formData, setFormData] = useState({
     gmail: "",
     password: "",
@@ -28,25 +30,41 @@ export default function LoginPage() {
 
     // Validation
     if (!formData.gmail || !formData.password) {
-      setError("Please fill in all fields")
+      setError(t('fillAllFields'))
       setLoading(false)
       return
     }
 
-    // Check credentials
-    const existingUsers = JSON.parse(localStorage.getItem("users") || "[]")
-    const user = existingUsers.find((u: any) => u.gmail === formData.gmail && u.password === formData.password)
+    try {
+      // Call MongoDB login API
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          gmail: formData.gmail,
+          password: formData.password,
+        }),
+      })
 
-    if (!user) {
-      setError("Invalid email or password")
+      const data = await response.json()
+
+      if (!response.ok) {
+        setError(data.error || t('invalidCredentials'))
+        setLoading(false)
+        return
+      }
+
+      // Login successful - store user data
+      localStorage.setItem("agriAI_currentUser", JSON.stringify(data.user))
       setLoading(false)
-      return
+      router.push("/dashboard")
+    } catch (err) {
+      setError('Login failed. Please try again.')
+      setLoading(false)
+      console.error('Login error:', err)
     }
-
-    // Login successful
-    localStorage.setItem("currentUser", JSON.stringify(user))
-    setLoading(false)
-    router.push("/dashboard")
   }
 
   return (
@@ -57,13 +75,13 @@ export default function LoginPage() {
             <Leaf className="h-8 w-8 text-green-600" />
             <span className="text-2xl font-bold text-gray-900 dark:text-white">AgriAI</span>
           </div>
-          <CardTitle className="text-2xl">Welcome Back</CardTitle>
-          <CardDescription>Sign in to your farming dashboard</CardDescription>
+          <CardTitle className="text-2xl">{t('welcomeBackAuth')}</CardTitle>
+          <CardDescription>{t('signInToDashboard')}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="gmail">Email</Label>
+              <Label htmlFor="gmail">{t('email')}</Label>
               <Input
                 id="gmail"
                 type="email"
@@ -74,7 +92,7 @@ export default function LoginPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
+              <Label htmlFor="password">{t('password')}</Label>
               <Input
                 id="password"
                 type="password"
@@ -92,7 +110,7 @@ export default function LoginPage() {
             )}
 
             <Button type="submit" className="w-full bg-green-600 hover:bg-green-700" disabled={loading}>
-              {loading ? "Signing In..." : "Sign In"}
+              {loading ? t('signingIn') : t('signIn')}
             </Button>
           </form>
 
